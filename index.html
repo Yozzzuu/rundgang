@@ -17,7 +17,15 @@ header{font-weight:620;font-size:11px;text-transform:uppercase;letter-spacing:.2
 p{max-width:39ch;color:#e3e7dd;min-height:48px}
 progress{width:100%;height:4px;accent-color:#edc598}
 button{color:#15281d;background:#f3d9b2;padding:13px 22px;border-radius:26px;font:inherit;border:none;cursor:pointer}
-iframe{position:fixed;inset:0;border:0;width:100%;height:100%;background:#16251d}
+html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
+body{min-height:0;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+iframe{position:fixed;top:0;left:0;display:block;border:0;width:100%;height:100%;height:100dvh;background:#16251d;touch-action:none}
+@media(max-height:500px){
+ main{width:min(78vw,480px);padding:6px 0}
+ h1{font-size:35px;margin:6px 0 10px}
+ svg{width:34px;margin-bottom:12px}
+ p{margin:8px 0;min-height:25px;font-size:15px}
+}
 </style>
 </head>
 <body>
@@ -25,7 +33,7 @@ iframe{position:fixed;inset:0;border:0;width:100%;height:100%;background:#16251d
 <svg viewBox="0 0 52 52" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 23 26 5l22 18v23H4ZM16 46V27l10-8 10 8v19M26 27v19"/></svg>
 <header>Privater Rundgang</header>
 <h1 id="title">Willkommen.</h1>
-<p id="info">Bitte öffne den vollständigen Einladungslink auf einem Computer mit aktiviertem JavaScript.</p>
+<p id="info">Bitte öffne den vollständigen Einladungslink in Safari oder Chrome mit aktiviertem JavaScript.</p>
 <progress id="load" hidden></progress>
 <button id="retry" hidden>Erneut versuchen</button>
 </main>
@@ -47,7 +55,9 @@ async function visit(){
  let bytes
  try{
   statusText.textContent='Der Rundgang wird geladen …';meter.hidden=false
-  const response=await fetch('./rundgang.bin',{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'})
+  const mobile=matchMedia('(pointer:coarse)').matches||/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)||
+    (navigator.maxTouchPoints>0&&matchMedia('(hover:none)').matches)
+  const response=await fetch(mobile?'./mobil.bin':'./rundgang.bin',{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'})
   if(!response.ok)throw Error()
   const total=+response.headers.get('content-length')
   const reader=response.body.getReader(), chunks=[]
@@ -58,19 +68,35 @@ async function visit(){
    chunks.push(value);count+=value.byteLength
    if(total)meter.value=Math.min(.96,count/total)
   }
-  bytes=new Uint8Array(await new Blob(chunks).arrayBuffer())
+  bytes=new Uint8Array(count)
+  let offset=0
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
+  chunks.length=0
  }catch{return stop('Laden unterbrochen','Bitte prüfe deine Verbindung und versuche es noch einmal.',true)}
  try{
   statusText.textContent='Der Browser öffnet die Einladung …'
   const raw=Uint8Array.from(atob(hash.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0))
   const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt'])
   const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.subarray(0,12),tagLength:128},key,bytes.subarray(12))
+  bytes=null
   const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))
-  const html=new Blob([await new Response(stream).arrayBuffer()],{type:'text/html;charset=utf-8'})
+  const html=await new Response(stream,{headers:{'Content-Type':'text/html;charset=utf-8'}}).blob()
   const game=document.createElement('iframe')
   game.title='Rundgang';game.src=URL.createObjectURL(html)
   game.allow='fullscreen; autoplay';game.allowFullscreen=true
-  game.onload=()=>{meter.hidden=true;game.focus()}
+  game.onload=()=>{
+   URL.revokeObjectURL(game.src)
+   meter.hidden=true;game.focus()
+   // Top-level Safari exposes the actual notch and home indicator insets.
+   function insets(){
+    const css=getComputedStyle(document.body),root=game.contentDocument?.documentElement
+    for(const side of ['Top','Right','Bottom','Left']){
+     root?.style.setProperty('--safe'+side[0],css['padding'+side])
+    }
+   }
+   insets();window.addEventListener('resize',insets)
+   window.visualViewport?.addEventListener('resize',insets)
+  }
   document.body.replaceChildren(game)
  }catch{stop('Link prüfen','Dieser Link passt nicht zum Rundgang. Öffne bitte die vollständige Einladung erneut.')}
 }
